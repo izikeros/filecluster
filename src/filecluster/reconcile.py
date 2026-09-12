@@ -39,6 +39,15 @@ from filecluster.file_operations import (
     SkipOp,
     execute_plan,
 )
+from filecluster.reconcile_matching import (
+    detect_source_mode,
+)
+from filecluster.reconcile_matching import (
+    event_folder_for as _event_folder_for,
+)
+from filecluster.reconcile_matching import (
+    match_file as _match_file,
+)
 from filecluster.reconcile_models import (
     FileMatch,
     FileStatus,
@@ -50,7 +59,6 @@ from filecluster.reconcile_models import (
 )
 from filecluster.ui import NullProgress, ProgressSink
 from filecluster.utils import (
-    EVENT_FOLDER_RE,
     extract_year_from_folder,
     find_sidecar_files,
     get_partial_hash,
@@ -59,6 +67,19 @@ from filecluster.utils import (
     is_supported_filetype,
     walk_media_files,
 )
+
+__all__ = [
+    "FileMatch",
+    "FileStatus",
+    "FolderResult",
+    "FolderStatus",
+    "LibraryIndex",
+    "ReconcileAction",
+    "ReconcilePlan",
+    "SourceMode",
+    "detect_source_mode",
+    "reconcile",
+]
 
 _settings = FileClusterSettings()
 _ALL_EXTENSIONS = _settings.image_extensions + _settings.video_extensions
@@ -344,135 +365,6 @@ class LibraryIndex:
         for catalog in self._catalogs.values():
             catalog.close()
         self._catalogs.clear()
-
-
-# ---------------------------------------------------------------------------
-# Source detection
-# ---------------------------------------------------------------------------
-def _event_folder_for(path: Path, source: Path) -> Path | None:
-    """Return the nearest ancestor of *path* that is an event folder.
-
-    The search stops at *source*, so an event-folder-looking ancestor outside
-    the scanned tree is ignored.
-    """
-    try:
-        rel_parts = path.relative_to(source).parts[:-1]
-    except ValueError:
-        return None
-    current = source
-    found: Path | None = None
-    for part in rel_parts:
-        current = current / part
-        if EVENT_FOLDER_RE.match(part):
-            found = current
-    return found
-
-
-def detect_source_mode(
-    source: Path,
-    *,
-    extensions: list[str] | None = None,
-    recursive: bool = True,
-) -> SourceMode:
-    """Detect whether *source* holds event folders, loose files, or both."""
-    exts = extensions or _ALL_EXTENSIONS
-    files = walk_media_files(source, exts, recursive=recursive)
-    has_event = False
-    has_loose = False
-    for f in files:
-        if _event_folder_for(f, source) is not None:
-            has_event = True
-        else:
-            has_loose = True
-        if has_event and has_loose:
-            return SourceMode.MIXED
-
-    if has_event:
-        return SourceMode.EVENT_FOLDERS
-    if has_loose:
-        return SourceMode.FLAT
-
-    # Nothing to classify by content — fall back to the folder names, so an
-    # empty set of event folders is still reported as event-folder mode.
-    for entry in source.iterdir():
-        if entry.is_dir() and EVENT_FOLDER_RE.match(entry.name):
-            return SourceMode.EVENT_FOLDERS
-    return SourceMode.FLAT
-
-
-# ---------------------------------------------------------------------------
-# File matching
-# ---------------------------------------------------------------------------
-def _match_file(
-    source_file: Path,
-    index: LibraryIndex,
-    seen: ContentIndex | None = None,
-) -> FileMatch:
-    """Match a single source file against the library index.
-
-    Uses the 3-level cascade: size → partial hash → full hash.  When *seen* is
-    given, files already classified in this run are checked too, so duplicates
-    inside the source itself are reported as ``SOURCE_DUPLICATE``.
-    """
-    try:
-        src_size = source_file.stat().st_size
-    except OSError:
-        return FileMatch(source_path=source_file, status=FileStatus.NEW)
-
-    library_matches = _find_library_matches(source_file, src_size, index)
-    if library_matches:
-        return FileMatch(
-            source_path=source_file,
-            status=FileStatus.DUPLICATE,
-            library_match=library_matches[0],
-            library_matches=library_matches,
-            size=src_size,
-        )
-
-    if seen is not None:
-        source_matches = seen.find_matches(source_file, src_size)
-        if source_matches:
-            return FileMatch(
-                source_path=source_file,
-                status=FileStatus.SOURCE_DUPLICATE,
-                source_duplicate_of=source_matches[0],
-                size=src_size,
-            )
-
-    name_matches = index.files_by_name(source_file.name)
-    return FileMatch(
-        source_path=source_file,
-        status=FileStatus.NEW,
-        name_collision_path=name_matches[0] if name_matches else None,
-        size=src_size,
-    )
-
-
-def _find_library_matches(
-    source_file: Path, src_size: int, index: LibraryIndex
-) -> list[Path]:
-    """Return every library file whose content equals *source_file*'s."""
-    candidates = index.candidates_by_size(src_size)
-    if not candidates:
-        return []
-
-    src_partial = get_partial_hash(str(source_file))
-    if src_partial is None:
-        return []
-
-    src_full: str | None = None
-    matches: list[Path] = []
-    for lib_path, _cached_p, _cached_f in candidates:
-        if index.partial_hash(lib_path) != src_partial:
-            continue
-        if src_full is None:
-            try:
-                src_full = hash_file(str(source_file))
-            except OSError:
-                return []
-        if index.full_hash(lib_path) == src_full:
-            matches.append(lib_path)
-    return matches
 
 
 # ---------------------------------------------------------------------------
