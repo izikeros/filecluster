@@ -161,6 +161,7 @@ class FileClusterSettings(BaseSettings):
         """Ensure all extensions are lowercase."""
         return [ext.lower() for ext in extensions]
 
+
 @dataclass
 class Config:
     """Configuration for a filecluster application.
