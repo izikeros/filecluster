@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-09-12
+
 ### Added
 - **Typed clustering API** — `file_cluster.py` now exposes the frozen
   dataclasses `ClusterRequest` and `ClusterRun` (with `ClusterRun.from_legacy()`)
