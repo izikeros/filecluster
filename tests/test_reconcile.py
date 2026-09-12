@@ -34,6 +34,7 @@ from filecluster.reconcile import (
     detect_source_mode,
     reconcile,
 )
+from filecluster.reconcile_matching import event_folder_for, find_library_matches
 
 
 # ---------------------------------------------------------------------------
@@ -56,6 +57,28 @@ class TestContentIndex:
 
         assert index.find_matches(identical, identical.stat().st_size) == [indexed]
         assert index.find_matches(different, different.stat().st_size) == []
+
+    def test_source_hash_failure_is_not_reported_as_a_match(
+        self, tmp_path, monkeypatch
+    ):
+        indexed = _write(tmp_path / "indexed.jpg", b"same-content")
+        candidate = _write(tmp_path / "candidate.jpg", b"same-content")
+        index = ContentIndex()
+        index.add(indexed, indexed.stat().st_size)
+
+        monkeypatch.setattr(
+            "filecluster.content_index.get_partial_hash", lambda _path: "partial"
+        )
+        monkeypatch.setattr(
+            "filecluster.content_index.hash_file",
+            lambda path: (
+                (_ for _ in ()).throw(OSError("unreadable"))
+                if path == str(candidate)
+                else "full"
+            ),
+        )
+
+        assert index.find_matches(candidate, candidate.stat().st_size) == []
 
 
 def _populate_library(lib: Path) -> dict[str, Path]:
@@ -97,6 +120,13 @@ class TestDetectSourceMode:
 
     def test_empty_dir_is_flat(self, tmp_path):
         assert detect_source_mode(tmp_path) == SourceMode.FLAT
+
+    def test_nearest_nested_event_folder_owns_a_file(self, tmp_path):
+        source = tmp_path / "source"
+        nested = source / "[2024_01_01]_outer" / "[2024_01_02]_inner"
+        media = _write(nested / "photo.jpg")
+
+        assert event_folder_for(media, source) == nested
 
 
 # ---------------------------------------------------------------------------
@@ -367,6 +397,28 @@ class TestFileMatching:
         match = _match_file(source / "a.jpg", idx)
         assert match.status == FileStatus.NEW
         idx.close()
+
+    def test_unreadable_source_hash_is_not_a_duplicate(self, tmp_path, monkeypatch):
+        lib = tmp_path / "library"
+        source = tmp_path / "source"
+        lib.mkdir()
+        source.mkdir()
+        _write(lib / "original.jpg", b"same-content")
+        source_file = _write(source / "candidate.jpg", b"same-content")
+        index = LibraryIndex(lib)
+
+        monkeypatch.setattr(
+            "filecluster.reconcile_matching.get_partial_hash", lambda _path: "partial"
+        )
+        monkeypatch.setattr(
+            "filecluster.reconcile_matching.hash_file",
+            lambda _path: (_ for _ in ()).throw(OSError("unreadable")),
+        )
+
+        assert (
+            find_library_matches(source_file, source_file.stat().st_size, index) == []
+        )
+        index.close()
 
 
 # ---------------------------------------------------------------------------

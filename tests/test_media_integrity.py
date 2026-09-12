@@ -43,6 +43,14 @@ class TestVerifyImage:
         assert prev_trunc == ImageFile.LOAD_TRUNCATED_IMAGES
         assert prev_max == PILImage.MAX_IMAGE_PIXELS
 
+    def test_unreadable_on_permission_error(self, tmp_path, monkeypatch):
+        def deny_read(*args, **kwargs):
+            raise PermissionError("permission denied")
+
+        monkeypatch.setattr(media_integrity.Image, "open", deny_read)
+
+        assert verify_image(tmp_path / "protected.jpg") is IntegrityStatus.UNREADABLE
+
 
 class TestVerifyVideo:
     def test_skipped_when_ffprobe_missing(self, tmp_path, monkeypatch):
@@ -95,4 +103,16 @@ class TestVerifyVideo:
         monkeypatch.setattr(media_integrity.subprocess, "run", fake_run)
         path = tmp_path / "clip.mp4"
         path.write_bytes(b"data")
+        assert verify_video(path) is IntegrityStatus.UNREADABLE
+
+    def test_unreadable_when_ffprobe_cannot_run(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(media_integrity, "ffprobe_available", lambda: True)
+
+        def fake_run(*args, **kwargs):
+            raise OSError("ffprobe execution failed")
+
+        monkeypatch.setattr(media_integrity.subprocess, "run", fake_run)
+        path = tmp_path / "clip.mp4"
+        path.write_bytes(b"data")
+
         assert verify_video(path) is IntegrityStatus.UNREADABLE

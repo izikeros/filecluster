@@ -5,12 +5,14 @@ build_file_operation_plan for NOP/COPY/MOVE modes, execute_plan, and the
 write-time guarantees that keep an existing file from being replaced.
 """
 
+import errno
 import os
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
+from filecluster import file_operations
 from filecluster.configuration import CopyMode
 from filecluster.exceptions import DateStringNoneError
 from filecluster.file_operations import (
@@ -420,3 +422,106 @@ class TestWriteTimeCollisions:
         assert (dest_dir / "link.jpg").is_symlink()
         assert (dest_dir / "link.jpg").read_text() == "data"
         assert real.read_text() == "data"
+
+    def test_cross_device_move_falls_back_to_copy_and_removes_source(
+        self, tmp_path, monkeypatch
+    ):
+        src = tmp_path / "inbox" / "photo.jpg"
+        src.parent.mkdir()
+        src.write_text("data")
+        dst = tmp_path / "dest" / "photo.jpg"
+        dst.parent.mkdir()
+
+        def raise_exdev(*args):
+            raise OSError(errno.EXDEV, "cross-device link")
+
+        monkeypatch.setattr(file_operations.os, "replace", raise_exdev)
+
+        execute_plan(FileOperationPlan(ops=[MoveOp(src=src, dst=dst)]))
+
+        assert dst.read_text() == "data"
+        assert not src.exists()
+
+    def test_cross_device_move_preserves_symlink(self, tmp_path, monkeypatch):
+        target = tmp_path / "target.jpg"
+        target.write_text("data")
+        src = tmp_path / "inbox" / "photo.jpg"
+        src.parent.mkdir()
+        os.symlink(target, src)
+        dst = tmp_path / "dest" / "photo.jpg"
+        dst.parent.mkdir()
+
+        def raise_exdev(*args):
+            raise OSError(errno.EXDEV, "cross-device link")
+
+        monkeypatch.setattr(file_operations.os, "replace", raise_exdev)
+
+        execute_plan(FileOperationPlan(ops=[MoveOp(src=src, dst=dst)]))
+
+        assert dst.is_symlink()
+        assert os.readlink(dst) == str(target)
+        assert not os.path.lexists(src)
+        assert target.read_text() == "data"
+
+    def test_failed_copy_preserves_source_and_removes_placeholder(
+        self, tmp_path, monkeypatch
+    ):
+        src = tmp_path / "inbox" / "photo.jpg"
+        src.parent.mkdir()
+        src.write_text("data")
+        dst = tmp_path / "dest" / "photo.jpg"
+        dst.parent.mkdir()
+
+        def fail_copy(*args):
+            raise OSError("copy failed")
+
+        monkeypatch.setattr(file_operations, "copy2", fail_copy)
+
+        with pytest.raises(OSError, match="copy failed"):
+            execute_plan(FileOperationPlan(ops=[CopyOp(src=src, dst=dst)]))
+
+        assert src.read_text() == "data"
+        assert list(dst.parent.iterdir()) == []
+
+    def test_failed_cross_device_move_preserves_source_and_removes_placeholder(
+        self, tmp_path, monkeypatch
+    ):
+        src = tmp_path / "inbox" / "photo.jpg"
+        src.parent.mkdir()
+        src.write_text("data")
+        dst = tmp_path / "dest" / "photo.jpg"
+        dst.parent.mkdir()
+
+        def raise_exdev(*args):
+            raise OSError(errno.EXDEV, "cross-device link")
+
+        def fail_copy(*args):
+            raise OSError("copy failed")
+
+        monkeypatch.setattr(file_operations.os, "replace", raise_exdev)
+        monkeypatch.setattr(file_operations, "copy2", fail_copy)
+
+        with pytest.raises(OSError, match="copy failed"):
+            execute_plan(FileOperationPlan(ops=[MoveOp(src=src, dst=dst)]))
+
+        assert src.read_text() == "data"
+        assert list(dst.parent.iterdir()) == []
+
+    def test_non_cross_device_move_failure_is_propagated(self, tmp_path, monkeypatch):
+        src = tmp_path / "inbox" / "photo.jpg"
+        src.parent.mkdir()
+        src.write_text("data")
+        dst = tmp_path / "dest" / "photo.jpg"
+        dst.parent.mkdir()
+
+        def raise_permission_error(*args):
+            raise OSError(errno.EACCES, "permission denied")
+
+        monkeypatch.setattr(file_operations.os, "replace", raise_permission_error)
+
+        with pytest.raises(OSError) as exc_info:
+            execute_plan(FileOperationPlan(ops=[MoveOp(src=src, dst=dst)]))
+
+        assert exc_info.value.errno == errno.EACCES
+        assert src.read_text() == "data"
+        assert list(dst.parent.iterdir()) == []

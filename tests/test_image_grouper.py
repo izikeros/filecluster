@@ -316,6 +316,31 @@ class TestImageGrouperClustering:
         new_clusters = grouper.run_clustering()
         assert len(new_clusters) == 1
 
+    def test_gap_exactly_at_granularity_stays_in_one_cluster(
+        self, config_with_1h_granularity, empty_clusters_df
+    ):
+        """A gap of exactly the configured limit is not a cluster boundary."""
+        media_df = pd.DataFrame(
+            {
+                "file_name": ["first.jpg", "exactly_one_hour_later.jpg"],
+                "date": pd.to_datetime(["2024-01-01 10:00", "2024-01-01 11:00"]),
+                "cluster_id": [None, None],
+                "status": [Status.UNKNOWN, Status.UNKNOWN],
+                "is_image": [True, True],
+            }
+        )
+        grouper = ImageGrouper(
+            configuration=config_with_1h_granularity,
+            df_clusters=empty_clusters_df,
+            inbox_media_df=media_df,
+        )
+
+        grouper.calculate_gaps()
+        clusters = grouper.run_clustering()
+
+        assert len(clusters) == 1
+        assert grouper.inbox_media_df["cluster_id"].nunique() == 1
+
     def test_smaller_granularity_produces_more_clusters(
         self, sample_media_df, empty_clusters_df, assets_dir
     ):
@@ -413,6 +438,34 @@ class TestTargetFolderNaming:
             row = grouper.df_clusters[grouper.df_clusters["cluster_id"] == cid]
             assert row["new_file_count"].values[0] > 0
 
+    def test_missing_date_uses_deterministic_fallback_folder_name(
+        self, config_with_1h_granularity, empty_clusters_df, monkeypatch
+    ):
+        """A missing date gets a unique placeholder folder name instead of failing."""
+        monkeypatch.setattr(image_grouper.random, "randint", lambda _a, _b: 123456)
+        media_df = pd.DataFrame(
+            {
+                "file_name": ["missing-date.jpg"],
+                "date": pd.to_datetime([None]),
+                "cluster_id": [None],
+                "status": [Status.UNKNOWN],
+                "is_image": [True],
+            }
+        )
+        grouper = ImageGrouper(
+            configuration=config_with_1h_granularity,
+            df_clusters=empty_clusters_df,
+            inbox_media_df=media_df,
+        )
+
+        grouper.calculate_gaps()
+        grouper.run_clustering()
+        folder_names = (
+            grouper.assign_target_folder_name_and_file_count_to_new_clusters()
+        )
+
+        assert folder_names == ["new/[NaT_]_123456_123456_IC_1_VC_0_"]
+
 
 # ---------------------------------------------------------------------------
 # Integration: full pipeline with real files
@@ -506,6 +559,44 @@ class TestExistingClusterAssignment:
         assigned, _ = grouper.assign_to_existing_clusters()
 
         assert set(assigned) == {"bridge.jpg", "later.jpg"}
+        cluster = grouper.df_clusters.iloc[0]
+        assert cluster["end_date"] == pd.Timestamp("2020-01-10 16:20:00")
+        assert cluster["new_file_count"] == 2
+
+    def test_overlapping_clusters_select_first_dataframe_match(
+        self, config_with_1h_granularity, sample_clusters_df
+    ):
+        """Overlapping margins consistently select the first matching cluster row."""
+        cluster_df = sample_clusters_df.copy()
+        cluster_df["start_date"] = pd.to_datetime(
+            ["2020-01-10 10:00:00", "2020-01-10 10:30:00"]
+        )
+        cluster_df["end_date"] = pd.to_datetime(
+            ["2020-01-10 12:00:00", "2020-01-10 12:30:00"]
+        )
+        media_df = pd.DataFrame(
+            {
+                "file_name": ["overlap.jpg"],
+                "date": pd.to_datetime(["2020-01-10 11:00:00"]),
+                "cluster_id": [None],
+                "status": [Status.UNKNOWN],
+                "is_image": [True],
+            }
+        )
+        grouper = ImageGrouper(
+            configuration=config_with_1h_granularity,
+            df_clusters=cluster_df,
+            inbox_media_df=media_df,
+        )
+
+        assigned, names = grouper.assign_to_existing_clusters()
+
+        assert assigned == ["overlap.jpg"]
+        assert (
+            grouper.inbox_media_df.loc[0, "cluster_id"]
+            == cluster_df.iloc[0]["cluster_id"]
+        )
+        assert names == ["[2020_01_10]_event_a"]
 
 
 class TestDuplicateDetectionCost:

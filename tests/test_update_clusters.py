@@ -10,11 +10,14 @@ business logic.
 
 from configparser import ConfigParser
 from datetime import datetime
+from multiprocessing.pool import ThreadPool
 from pathlib import Path
+from shutil import copy
 
 import pandas as pd
 import pytest
 
+from filecluster.catalog import LibraryCatalog
 from filecluster.update_clusters import (
     _parse_datetime,
     dict_from_ini_range_section,
@@ -495,3 +498,28 @@ class TestGetOrCreateLibraryClusterIni:
         assert len(df) > 0
         assert "target_path" in df.columns
         assert "new_file_count" in df.columns
+
+    def test_scans_without_catalog_when_catalog_cannot_open(
+        self, tmp_path, assets_dir, monkeypatch
+    ):
+        """Catalog open failures fall back to scanning event folders directly."""
+        library = tmp_path / "library"
+        event = library / "2020" / "[2020_06_15]_event"
+        event.mkdir(parents=True)
+        copy(assets_dir / "set_1" / "IMG_4026.JPG", event / "IMG_4026.JPG")
+
+        def unavailable_catalog(*_args, **_kwargs):
+            raise OSError("catalog unavailable")
+
+        monkeypatch.setattr(LibraryCatalog, "open", classmethod(unavailable_catalog))
+        with ThreadPool(processes=1) as pool:
+            df, empty_dirs = get_or_create_library_cluster_ini_as_dataframe(
+                library_path=library,
+                pool=pool,
+            )
+
+        assert empty_dirs == []
+        assert df["path"].tolist() == [event]
+        assert df["file_count"].tolist() == [1]
+        assert (event / ".cluster.ini").is_file()
+        assert not (library / LibraryCatalog.DB_FILENAME).exists()
