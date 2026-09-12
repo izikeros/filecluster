@@ -3,7 +3,7 @@ GIT_ROOT ?= $(shell git rev-parse --show-toplevel)
 help: ## Show all Makefile targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[33m%-30s\033[0m %s\n", $$1, $$2}'
 
-.PHONY: sync format format-check check lint fix fix-unsafe type clean run-ci test
+.PHONY: sync format format-check check lint fix fix-unsafe type clean run-ci test coverage
 
 sync: ## Install/sync dependencies with uv
 	@echo "(uv) Syncing dependencies..."
@@ -45,6 +45,10 @@ run-ci: format-check check type test ## Running all CI checks
 test: ## Run tests
 	@echo "Running tests..."
 	@uv run pytest tests $(shell if [ -n "$(k)" ]; then echo "-k $(k)"; fi)
+
+coverage: ## Run tests with branch coverage and an 85% floor
+	@echo "Running tests with branch coverage..."
+	@uv run pytest tests --cov --cov-report=term-missing --cov-report=xml
 
 # ---------------------------------------------------------------------------
 # Versioning (bump-my-version)

@@ -100,12 +100,9 @@ never add shallow assertions merely to increase a percentage.
 ```bash
 make test
 make coverage
-make test-integration
-make test-provider
-make test-platform
-make test-performance
 ```
 
-The specialized commands are added with their respective suites. Provider,
-platform, and performance commands may require extras or host tools described
-by their job documentation.
+Specialized commands are added with their respective suites. Until then, use
+`uv run pytest -m <marker> tests` when a documented marker has tests assigned
+to it. Provider, platform, and performance commands may require extras or host
+tools described by their job documentation.
