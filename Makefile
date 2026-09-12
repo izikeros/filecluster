@@ -3,7 +3,7 @@ GIT_ROOT ?= $(shell git rev-parse --show-toplevel)
 help: ## Show all Makefile targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[33m%-30s\033[0m %s\n", $$1, $$2}'
 
-.PHONY: sync format format-check check lint fix fix-unsafe type clean run-ci test coverage
+.PHONY: sync format format-check check lint fix fix-unsafe type clean run-ci test coverage test-fast test-integration test-provider test-platform test-performance
 
 sync: ## Install/sync dependencies with uv
 	@echo "(uv) Syncing dependencies..."
@@ -46,9 +46,24 @@ test: ## Run tests
 	@echo "Running tests..."
 	@uv run pytest tests $(shell if [ -n "$(k)" ]; then echo "-k $(k)"; fi)
 
+test-fast: ## Run tests that do not need specialized environments
+	@uv run pytest tests -m "not provider and not platform and not performance"
+
+test-integration: ## Run installed-command and multi-component tests
+	@uv run pytest tests -m integration
+
+test-provider: ## Run optional real-provider adapter tests
+	@uv run pytest tests -m provider
+
+test-platform: ## Run OS/media portability tests
+	@uv run pytest tests -m platform
+
+test-performance: ## Run deterministic scale-regression tests
+	@uv run pytest tests -m performance
+
 coverage: ## Run tests with branch coverage and an 85% floor
 	@echo "Running tests with branch coverage..."
-	@uv run pytest tests --cov --cov-report=term-missing --cov-report=xml
+	@uv run pytest tests -m "not provider and not platform and not performance" --cov --cov-report=term-missing --cov-report=xml
 
 # ---------------------------------------------------------------------------
 # Versioning (bump-my-version)

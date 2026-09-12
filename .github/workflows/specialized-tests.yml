@@ -1,0 +1,86 @@
+name: specialized tests
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+jobs:
+  provider:
+    name: provider adapters
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync provider dependencies
+        run: uv sync --group dev --extra curation
+
+      - name: Run provider adapter tests
+        run: uv run pytest tests -m provider --junitxml=provider-results.xml
+
+      - name: Upload provider results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: provider-results-${{ github.run_id }}
+          path: provider-results.xml
+          if-no-files-found: error
+
+  platform:
+    name: media portability (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --group dev
+
+      - name: Run portability tests
+        run: uv run pytest tests -m platform --junitxml=platform-results.xml
+
+      - name: Upload platform results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: platform-results-${{ matrix.os }}-${{ github.run_id }}
+          path: platform-results.xml
+          if-no-files-found: error
+
+  performance:
+    name: deterministic scale checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --group dev
+
+      - name: Run scale tests
+        run: uv run pytest tests -m performance --junitxml=performance-results.xml
+
+      - name: Upload performance results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance-results-${{ github.run_id }}
+          path: performance-results.xml
+          if-no-files-found: error
