@@ -7,6 +7,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Typed clustering API** — `file_cluster.py` now exposes the frozen
+  dataclasses `ClusterRequest` and `ClusterRun` (with `ClusterRun.from_legacy()`)
+  so callers can drive and inspect a clustering run without decoding loosely
+  typed tuples. `main()` is retained as a thin compatibility wrapper and keeps
+  its existing signature and silent-by-default behaviour.
+- **Curation reports stages that were requested but unavailable** — a new
+  `unavailable_stages()` helper feeds `CurationRun.unavailable_stages`, which is
+  surfaced in `json_summary`. Asking for a model-backed stage whose optional
+  dependency is missing is now visible in the run output instead of silently
+  degrading to the cheap stages.
+- **`docs/architecture.md`** — a contributor-facing map of the package: module
+  responsibilities, the clustering and curation data flows, and where to add new
+  behaviour.
+- **`docs/testing.md`** — the testing strategy and a traceability matrix linking
+  documented guarantees to the tests that enforce them.
+- **Specialized test tiers** — acceptance, property-based (`hypothesis`),
+  platform/media-portability, provider-adapter, and resilience/scale suites,
+  selectable through the `integration`, `provider`, `platform` and `performance`
+  pytest markers and the matching `make test-fast/test-integration/
+  test-provider/test-platform/test-performance` targets, plus a
+  `.github/workflows/specialized-tests.yml` workflow that runs them separately
+  from the fast suite.
+- **Branch-coverage gate** — `make coverage` runs the fast suite with branch
+  coverage and enforces an 85% floor (`pytest-cov`); GUI prototypes and
+  `curation/__main__.py` are excluded.
+- **Focused mutation testing** — `make mutation` runs `mutmut` against
+  `file_operations.py`, the module responsible for never overwriting or losing a
+  file, scored by the filesystem-safety tests.
+- **`filecluster.utils`** — a correctly named facade re-exporting everything from
+  the historically misspelled `filecluster.utlis`, which remains available for
+  existing integrations.
+
+### Changed
+- **PySimpleGUI is no longer a required dependency.** The experimental
+  launchers moved behind the `filecluster[gui]` extra and are started with
+  `python -m filecluster.gui` / `python -m filecluster.gui_tkinter`. A plain
+  install no longer pulls a GUI toolkit for a CLI workflow.
+- **Importing `filecluster` has no side effects.** Pillow/HEIC registration and
+  the other one-time setup moved into the idempotent
+  `initialize_image_support()`, which every Pillow entry point
+  (`utlis`, `media_integrity`, `curation.image_features`, `curation.rules`)
+  calls before opening an image. HEIC support is unchanged; it is now
+  established on use rather than on import.
+- **Run configuration is resolved without mutating the passed-in config.**
+  `configuration.py` derives the effective run settings into a new object, so a
+  caller's config instance is no longer rewritten as a side effect of running.
+- **Shared building blocks extracted** to keep the workflows from drifting
+  apart: operation modes now live once in `file_operations.py` and are reused by
+  `curation/operations.py`; the duplicate-detection index moved to
+  `content_index.py`; and `reconcile.py` was split into `reconcile_models.py`
+  (result types) and `reconcile_matching.py` (the matching workflow).
+- **Pydantic v2 settings style** — configuration uses `SettingsConfigDict`
+  instead of the deprecated class-based `Config`, removing the deprecation
+  warnings emitted on every run.
+
+### Fixed
+- **Curation applies file operations through the safe executor.**
+  `execute_plan` now goes through `execute_file_operation()` with explicit
+  `CopyOp`/`MoveOp` requests rather than calling `shutil.copy2`/`shutil.move`
+  directly, so curation inherits the same exclusive destination reservation used
+  by clustering and can no longer overwrite an existing file on a name
+  collision.
+- **Qualified VLM verdicts are honoured.** A terminal decision from the VLM
+  stage is now returned as-is, gated by `_is_terminal`, instead of being fused a
+  second time with the cheaper signals that it was meant to override.
+
 ## [0.8.0] - 2026-09-11
 
 ### Added
