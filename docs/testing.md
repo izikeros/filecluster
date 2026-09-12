@@ -85,6 +85,11 @@ module entry points. The initial project floor is 85%, intentionally below the
 88% planning baseline. Raise it only after closing a named business-risk gap;
 never add shallow assertions merely to increase a percentage.
 
+Mutation testing begins with `file_operations.py` and its direct tests because
+it protects every destructive workflow. The scheduled job publishes surviving
+mutants while this first target is calibrated; expand the target only after
+adding assertions for meaningful survivors.
+
 ## Fixture policy
 
 - Keep smoke fixtures small and descriptive under `tests/assets/`.

@@ -67,6 +67,7 @@ dev = [
     "bump-my-version>=1.5.1",
     "pytest-cov>=7.1.0",
     "hypothesis>=6.168.0",
+    "mutmut>=3.7.0",
 ]
 
 [tool.ruff]
@@ -187,3 +188,12 @@ omit = [
 fail_under = 85
 show_missing = true
 skip_covered = true
+
+[tool.mutmut]
+source_paths = ["src/filecluster"]
+only_mutate = ["src/filecluster/file_operations.py"]
+pytest_add_cli_args_test_selection = [
+    "tests/test_file_operations.py",
+    "tests/test_restore_filenames.py",
+    "tests/test_property_invariants.py",
+]

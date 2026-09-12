@@ -18,4 +18,5 @@ uv.lock
 .pytest_cache
 coverage.xml
 htmlcov/
+mutants/
 .filecluster.db

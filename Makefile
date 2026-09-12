@@ -3,7 +3,7 @@ GIT_ROOT ?= $(shell git rev-parse --show-toplevel)
 help: ## Show all Makefile targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[33m%-30s\033[0m %s\n", $$1, $$2}'
 
-.PHONY: sync format format-check check lint fix fix-unsafe type clean run-ci test coverage test-fast test-integration test-provider test-platform test-performance
+.PHONY: sync format format-check check lint fix fix-unsafe type clean run-ci test coverage test-fast test-integration test-provider test-platform test-performance mutation
 
 sync: ## Install/sync dependencies with uv
 	@echo "(uv) Syncing dependencies..."
@@ -60,6 +60,9 @@ test-platform: ## Run OS/media portability tests
 
 test-performance: ## Run deterministic scale-regression tests
 	@uv run pytest tests -m performance
+
+mutation: ## Run focused mutation tests for filesystem operation safety
+	@uv run mutmut run --max-children 1
 
 coverage: ## Run tests with branch coverage and an 85% floor
 	@echo "Running tests with branch coverage..."

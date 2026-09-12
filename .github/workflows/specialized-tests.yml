@@ -84,3 +84,33 @@ jobs:
           name: performance-results-${{ github.run_id }}
           path: performance-results.xml
           if-no-files-found: error
+
+  mutation:
+    name: filesystem mutation tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --group dev
+
+      - name: Run focused mutations
+        continue-on-error: true
+        run: make mutation
+
+      - name: Export mutation results
+        if: always()
+        run: uv run mutmut results > mutation-results.txt
+
+      - name: Upload mutation results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-results-${{ github.run_id }}
+          path: mutation-results.txt
+          if-no-files-found: error
