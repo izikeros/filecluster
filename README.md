@@ -184,6 +184,9 @@ limitations and what is still pending.
 **[Architecture](docs/architecture.md)** — a concise map of workflows, module
 ownership, shared safety invariants, and contributor guidance.
 
+**[Testing strategy](docs/testing.md)** — supported workflow coverage,
+traceability to safety invariants, test layers, and CI policy.
+
 ### How the clustering works
 Files are sorted by timestamp and split wherever the gap between two
 consecutive files exceeds the time granularity (60 minutes by default). Each
