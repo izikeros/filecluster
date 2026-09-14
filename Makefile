@@ -1,9 +1,12 @@
 GIT_ROOT ?= $(shell git rev-parse --show-toplevel)
 
+# Minimum acceptable mutation score for `make mutation-score`. See docs/testing.md.
+MUTATION_SCORE_FLOOR ?= 100
+
 help: ## Show all Makefile targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[33m%-30s\033[0m %s\n", $$1, $$2}'
 
-.PHONY: sync format format-check check lint fix fix-unsafe type clean run-ci test coverage test-fast test-integration test-provider test-platform test-performance mutation
+.PHONY: sync format format-check check lint fix fix-unsafe type clean run-ci test coverage test-fast test-integration test-provider test-platform test-performance mutation mutation-score
 
 sync: ## Install/sync dependencies with uv
 	@echo "(uv) Syncing dependencies..."
@@ -63,6 +66,10 @@ test-performance: ## Run deterministic scale-regression tests
 
 mutation: ## Run focused mutation tests for filesystem operation safety
 	@uv run mutmut run --max-children 1
+
+mutation-score: ## Summarize the last mutation run and enforce the score floor
+	@uv run mutmut export-cicd-stats >/dev/null
+	@uv run python scripts/mutation_score.py --min-score $(MUTATION_SCORE_FLOOR)
 
 coverage: ## Run tests with branch coverage and an 85% floor
 	@echo "Running tests with branch coverage..."

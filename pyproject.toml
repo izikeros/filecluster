@@ -192,6 +192,18 @@ skip_covered = true
 [tool.mutmut]
 source_paths = ["src/filecluster"]
 only_mutate = ["src/filecluster/file_operations.py"]
+# Mutating a log message or a progress label only produces survivors: killing
+# them would mean asserting phrasing, which couples the suite to wording rather
+# than behaviour. The *values* those lines report stay mutable -- only the
+# literal text on its own line is excluded, so e.g. `len(file_ops)` in
+# `progress.start(...)` is still tested. See docs/testing.md.
+do_not_mutate_patterns = [
+    "logger\\.\\w+\\(",
+    "^\\s*f?\"[^\"]*\",?\\s*$",
+    # Placeholder file mode: umask makes the exact bits unobservable, and
+    # asserting them would make the test platform-dependent.
+    "^\\s*0o666,?\\s*$",
+]
 pytest_add_cli_args_test_selection = [
     "tests/test_file_operations.py",
     "tests/test_restore_filenames.py",

@@ -371,7 +371,13 @@ def reserve_exclusive(dst: Path) -> Path:
             dst if counter == 0 else dst.with_name(numbered_name(dst.name, counter))
         )
         try:
-            fd = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
+            # The literal mode sits on its own line so mutation testing can
+            # exclude it without also excluding the O_EXCL flag beside it.
+            fd = os.open(
+                candidate,
+                os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                0o666,
+            )
         except FileExistsError:
             counter += 1
             continue
@@ -440,7 +446,12 @@ def execute_plan(plan: FileOperationPlan, progress: ProgressSink | None = None) 
     """
     progress = progress or NullProgress()
     file_ops = [op for op in plan.ops if not isinstance(op, SkipOp)]
-    progress.start(len(file_ops), "Writing files")
+    # The label sits on its own line so mutation testing can exclude it as
+    # cosmetic while still mutating the total beside it.
+    progress.start(
+        len(file_ops),
+        "Writing files",
+    )
     for op in file_ops:
         if isinstance(op, MkdirOp):
             os.makedirs(op.path, exist_ok=True)

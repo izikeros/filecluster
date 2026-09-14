@@ -7,6 +7,8 @@ write-time guarantees that keep an existing file from being replaced.
 
 import errno
 import os
+import stat
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -22,6 +24,7 @@ from filecluster.file_operations import (
     MoveOp,
     SkipOp,
     build_file_operation_plan,
+    execute_file_operation,
     execute_plan,
     numbered_name,
     reserve_exclusive,
@@ -86,6 +89,42 @@ class TestBuildFileOperationPlan:
         assert plan.n_moves == 0
         assert plan.n_copies == 0
         assert plan.n_mkdirs == 0
+        assert plan.ops == [
+            SkipOp(
+                src=Path("/inbox/a.jpg"),
+                reason="NOP mode",
+                dst=Path("/out/new/cluster1/a.jpg"),
+            ),
+            SkipOp(
+                src=Path("/inbox/b.jpg"),
+                reason="NOP mode",
+                dst=Path("/out/new/cluster1/b.jpg"),
+            ),
+        ]
+
+    def test_nop_preview_shows_restored_names(self):
+        """NOP mode previews restored copy-suffixed names."""
+        df = pd.DataFrame(
+            {
+                "file_name": ["IMG_0017-Kopiuj(2).HEIC"],
+                "target_path": ["new/cluster1"],
+            }
+        )
+        plan = build_file_operation_plan(
+            inbox_media_df=df,
+            in_dir=Path("/inbox"),
+            out_dir=Path("/out"),
+            mode=CopyMode.NOP,
+            restore_original_names=True,
+        )
+
+        assert plan.ops == [
+            SkipOp(
+                src=Path("/inbox/IMG_0017-Kopiuj(2).HEIC"),
+                reason="NOP mode",
+                dst=Path("/out/new/cluster1/IMG_0017.HEIC"),
+            )
+        ]
 
     def test_copy_mode_produces_copy_ops(self, sample_df):
         """COPY mode should produce CopyOps and MkdirOps."""
@@ -98,6 +137,30 @@ class TestBuildFileOperationPlan:
         assert plan.n_copies == 2
         assert plan.n_mkdirs == 1
         assert plan.n_moves == 0
+
+    @pytest.mark.parametrize(
+        "mode, op_type", [(CopyMode.COPY, CopyOp), (CopyMode.MOVE, MoveOp)]
+    )
+    def test_mkdir_paths_include_each_target_directory(self, mode, op_type):
+        """Every target directory is represented by an exact MkdirOp path."""
+        df = pd.DataFrame(
+            {
+                "file_name": ["a.jpg", "b.jpg"],
+                "target_path": ["new/cluster1", "new/cluster2"],
+            }
+        )
+        plan = build_file_operation_plan(
+            inbox_media_df=df,
+            in_dir=Path("/inbox"),
+            out_dir=Path("/out"),
+            mode=mode,
+        )
+
+        assert {op.path for op in plan.ops if isinstance(op, MkdirOp)} == {
+            Path("/out/new/cluster1"),
+            Path("/out/new/cluster2"),
+        }
+        assert sum(isinstance(op, op_type) for op in plan.ops) == 2
 
     def test_move_mode_produces_move_ops(self, sample_df):
         """MOVE mode should produce MoveOps and MkdirOps."""
@@ -122,6 +185,17 @@ class TestBuildFileOperationPlan:
                 mode=CopyMode.MOVE,
             )
 
+    def test_nan_target_path_raises(self):
+        """NaN in target_path should raise DateStringNoneError."""
+        df = pd.DataFrame({"file_name": ["a.jpg"], "target_path": [float("nan")]})
+        with pytest.raises(DateStringNoneError):
+            build_file_operation_plan(
+                inbox_media_df=df,
+                in_dir=Path("/inbox"),
+                out_dir=Path("/out"),
+                mode=CopyMode.MOVE,
+            )
+
     def test_paths_are_correct(self, sample_df):
         """Verify source and destination paths are constructed correctly."""
         plan = build_file_operation_plan(
@@ -137,6 +211,24 @@ class TestBuildFileOperationPlan:
 
 class TestExecutePlan:
     """Tests for execute_plan with real filesystem."""
+
+    class RecordingProgress:
+        detail = ""
+
+        def __init__(self):
+            self.total = None
+            self.description = None
+            self.advances = 0
+
+        def start(self, total: int, description: str = "") -> None:
+            self.total = total
+            self.description = description
+
+        def advance(self, step: int = 1) -> None:
+            self.advances += step
+
+        def update_description(self, text: str) -> None:
+            self.detail = text
 
     def test_execute_creates_dirs_and_copies(self, tmp_path):
         """Execute a COPY plan and verify files end up in the right place."""
@@ -160,6 +252,31 @@ class TestExecutePlan:
 
         assert (out_dir / "new" / "cluster1" / "photo.jpg").exists()
         assert (src_dir / "photo.jpg").exists()  # Source preserved (copy)
+
+    def test_progress_counts_only_non_skip_operations(self, tmp_path):
+        """Progress totals and advances exclude skipped operations."""
+        src = tmp_path / "inbox" / "photo.jpg"
+        src.parent.mkdir()
+        src.write_text("data")
+        dst = tmp_path / "out" / "new" / "cluster1" / "photo.jpg"
+        progress = self.RecordingProgress()
+
+        plan = FileOperationPlan(
+            ops=[
+                MkdirOp(path=dst.parent),
+                CopyOp(src=src, dst=dst),
+                SkipOp(src=tmp_path / "inbox" / "skipped.jpg", reason="NOP mode"),
+            ]
+        )
+
+        execute_plan(plan, progress=progress)
+
+        assert progress.total == 2
+        assert isinstance(progress.total, int)
+        assert isinstance(progress.description, str)
+        assert progress.description
+        assert progress.advances == 2
+        assert dst.read_text() == "data"
 
     def test_execute_move_removes_source(self, tmp_path):
         """Execute a MOVE plan and verify source is removed."""
@@ -348,6 +465,23 @@ class TestReserveExclusive:
         assert reserved == tmp_path / "photo (1).jpg"
         assert (tmp_path / "photo.jpg").read_text() == "existing"
 
+    def test_second_collision_gets_the_second_number(self, tmp_path):
+        """Two existing names make the reservation use the second suffix."""
+        (tmp_path / "photo.jpg").write_text("existing")
+        (tmp_path / "photo (1).jpg").write_text("existing")
+
+        reserved = reserve_exclusive(tmp_path / "photo.jpg")
+
+        assert reserved == tmp_path / "photo (2).jpg"
+        assert reserved.is_file()
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits")
+    def test_reserved_placeholder_is_not_executable(self, tmp_path):
+        """Reserved placeholders are created without executable bits."""
+        reserved = reserve_exclusive(tmp_path / "photo.jpg")
+
+        assert stat.S_IMODE(reserved.stat().st_mode) & 0o111 == 0
+
     def test_directory_at_the_destination_is_not_entered(self, tmp_path):
         (tmp_path / "photo.jpg").mkdir()
 
@@ -482,6 +616,32 @@ class TestWriteTimeCollisions:
 
         assert src.read_text() == "data"
         assert list(dst.parent.iterdir()) == []
+
+    def test_failed_copy_removes_its_placeholder(self, tmp_path, monkeypatch):
+        """A failed copy removes the reserved destination placeholder."""
+        src = tmp_path / "inbox" / "photo.jpg"
+        src.parent.mkdir()
+        src.write_text("data")
+        dst = tmp_path / "dest" / "photo.jpg"
+        dst.parent.mkdir()
+        original_unlink = file_operations.os.unlink
+
+        def fail_copy(*args):
+            raise OSError("copy failed")
+
+        def remove_then_report_cleanup_error(path):
+            original_unlink(path)
+            raise OSError("cleanup raced")
+
+        monkeypatch.setattr(file_operations, "copy2", fail_copy)
+        monkeypatch.setattr(
+            file_operations.os, "unlink", remove_then_report_cleanup_error
+        )
+
+        with pytest.raises(OSError, match="copy failed"):
+            execute_file_operation(CopyOp(src=src, dst=dst))
+
+        assert not dst.exists()
 
     def test_failed_cross_device_move_preserves_source_and_removes_placeholder(
         self, tmp_path, monkeypatch

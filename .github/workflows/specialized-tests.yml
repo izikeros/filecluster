@@ -100,17 +100,26 @@ jobs:
         run: uv sync --group dev
 
       - name: Run focused mutations
-        continue-on-error: true
         run: make mutation
 
       - name: Export mutation results
         if: always()
-        run: uv run mutmut results > mutation-results.txt
+        run: |
+          uv run mutmut results > mutation-results.txt
+          uv run mutmut export-cicd-stats
 
       - name: Upload mutation results
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: mutation-results-${{ github.run_id }}
-          path: mutation-results.txt
+          path: |
+            mutation-results.txt
+            mutants/mutmut-cicd-stats.json
           if-no-files-found: error
+
+      # `mutmut results` lists only the mutants that were *not* killed, so it
+      # never reports a score. The floor is checked against the stats file.
+      - name: Enforce mutation score
+        if: always()
+        run: uv run python scripts/mutation_score.py --min-score 100

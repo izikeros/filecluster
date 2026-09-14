@@ -122,6 +122,40 @@ class TestResolveDestinationNames:
         # the other one keeps its suffixed name
         assert "IMG_0099-Kopiuj(2).HEIC" in dests
 
+    def test_suffixed_copies_resolve_deterministically(self, tmp_path):
+        """Inbox order does not decide which copy claims the stripped name."""
+        names = [
+            "IMG_0017-Kopiuj(2).HEIC",
+            "IMG_0017-Kopiuj.HEIC",
+            "IMG_0017-Kopiuj(1).HEIC",
+        ]
+        df = pd.DataFrame(
+            {
+                "file_name": names,
+                "target_path": ["new/cluster1"] * len(names),
+            }
+        )
+        expected = {
+            "IMG_0017-Kopiuj(1).HEIC": "IMG_0017.HEIC",
+            "IMG_0017-Kopiuj(2).HEIC": "IMG_0017-Kopiuj(2).HEIC",
+            "IMG_0017-Kopiuj.HEIC": "IMG_0017-Kopiuj.HEIC",
+        }
+
+        mapping = resolve_destination_names(df, tmp_path, restore=True)
+
+        assert mapping == expected
+
+        shuffled_df = pd.DataFrame(
+            {
+                "file_name": list(reversed(names)),
+                "target_path": ["new/cluster1"] * len(names),
+            }
+        )
+        shuffled_mapping = resolve_destination_names(
+            shuffled_df, tmp_path, restore=True
+        )
+        assert shuffled_mapping == expected
+
     def test_collision_with_existing_file_on_disk(self, tmp_path):
         """If the de-suffixed name already exists on disk, keep the suffix."""
         cluster_dir = tmp_path / "new" / "cluster1"

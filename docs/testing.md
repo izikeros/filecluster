@@ -85,10 +85,70 @@ module entry points. The initial project floor is 85%, intentionally below the
 88% planning baseline. Raise it only after closing a named business-risk gap;
 never add shallow assertions merely to increase a percentage.
 
-Mutation testing begins with `file_operations.py` and its direct tests because
-it protects every destructive workflow. The scheduled job publishes surviving
-mutants while this first target is calibrated; expand the target only after
-adding assertions for meaningful survivors.
+## Mutation testing
+
+Coverage says a line ran. Mutation testing says that if the line were wrong, a
+test would fail. It injects one small fault at a time — flipping a comparison,
+replacing an argument with `None`, deleting a statement — and reruns the
+selected tests against each mutant.
+
+The target is `file_operations.py` and its direct tests, because that module
+protects every destructive workflow. Expand the target only after the current
+one is fully justified.
+
+```bash
+make mutation         # run the mutants
+make mutation-score   # summarize and enforce the floor
+```
+
+### Reading the results
+
+`mutmut results` **lists only the mutants that were not killed.** A healthy run
+therefore looks alarming: a page of `survived` lines with no mention of the
+hundreds that died. It is not a score.
+
+The score comes from the stats file:
+
+```bash
+uv run mutmut export-cicd-stats   # writes mutants/mutmut-cicd-stats.json
+```
+
+| Status | Meaning |
+| --- | --- |
+| `killed` | A test failed when the fault was injected. The assertion works. |
+| `survived` | Every test still passed **with a bug in the code**. A gap. |
+| `timeout` | The mutant did not terminate. Counted as killed. |
+| `suspicious`, `skipped`, `no_tests` | Infrastructure noise, not a verdict on the tests. |
+
+Mutation score is `killed / (killed + survived)`. Use `mutmut show <mutant>` to
+print the surviving diff and `mutmut browse` to review interactively.
+
+The current baseline is **100% of 267 mutants**, and the scheduled job fails
+below that floor (`MUTATION_SCORE_FLOOR` in the `Makefile`). Three mutants are
+recorded as timeouts: they corrupt a loop counter in `unique_name` and
+`reserve_exclusive` so it never advances, and the resulting hang is a kill.
+
+Delete the `mutants/` directory before rerunning after a test change; mutmut
+caches per-function results and will otherwise reuse stale verdicts.
+
+### Policy
+
+- **Every surviving mutant must be either killed or justified in writing.** The
+  goal is not 100%: some mutants are semantically equivalent to the original and
+  cannot be killed by any test.
+- **Assert contents, not counts.** Most survivors here came from tests that
+  checked `plan.n_skips == 2` without ever inspecting what was inside those
+  operations, which let an argument be replaced by `None` unnoticed.
+- **Cosmetic mutants are suppressed, not tested.** Log messages and progress
+  labels are mutated for casing and content; asserting them couples tests to
+  phrasing rather than behavior. They are excluded with `# pragma: no mutate`
+  on the literal, or through `do_not_mutate_patterns` in `[tool.mutmut]`.
+  Suppression must be narrow: a progress *label* is cosmetic, but the *total*
+  it reports is behavior and stays mutable.
+- **Name tests for the guarantee they protect**, never for the mutant that
+  prompted them. The mutant identifier belongs in the commit message.
+- Keep new tests fast. Mutation reruns the selected tests once per mutant, so a
+  slow test is multiplied by the mutant count.
 
 ## Fixture policy
 
@@ -110,6 +170,8 @@ make test-integration
 make test-provider
 make test-platform
 make test-performance
+make mutation
+make mutation-score
 ```
 
 Provider, platform, and performance commands may require extras or host tools

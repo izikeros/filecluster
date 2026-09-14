@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A mutation-score gate.** `make mutation-score` summarizes the last mutation
+  run and fails below `MUTATION_SCORE_FLOOR` (currently 100%), and the
+  scheduled CI job enforces it instead of merely publishing survivors. The new
+  `scripts/mutation_score.py` reads `mutants/mutmut-cicd-stats.json`, because
+  `mutmut results` lists only the mutants that were *not* killed and therefore
+  never reports a score — a healthy run looks like a total failure.
+- **Assertions for every surviving mutant in `file_operations.py`**, taking the
+  focused mutation score from 90% to 100% of 267 mutants. The gaps were all one
+  pattern: the tests asserted counts (`plan.n_skips == 2`) and never the
+  contents of the operations, so an argument could be replaced with `None`
+  unnoticed. Now covered: the dry-run preview's `src`/`dst`/`reason` including
+  restored names, the exact planned directory paths, a NaN `target_path`, a
+  *second* post-planning collision (a single one cannot tell `counter += 1`
+  from `counter = 1`), the cleanup of a reserved placeholder after a failed
+  write, deterministic ordering of competing copy-suffixed names, the progress
+  total reported by `execute_plan`, and that a reserved placeholder is never
+  created executable.
+- **A mutation-testing section in `docs/testing.md`** covering how to read the
+  statuses, why `mutmut results` is not a score, the recorded baseline, and the
+  policy that every survivor must be killed or justified in writing.
+
+### Changed
+- **Cosmetic mutants are excluded from mutation testing.** Log messages and
+  progress labels are mutated for casing and content; killing those would mean
+  asserting phrasing, so they are filtered with `do_not_mutate_patterns` in
+  `[tool.mutmut]`. The exclusion is deliberately narrow — a progress *label* is
+  cosmetic, but the *total* it reports is behavior and stays mutable.
+
 ## [0.9.0] - 2026-09-12
 
 ### Added
