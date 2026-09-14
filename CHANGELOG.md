@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-09-14
+
 ### Added
 - **A mutation-score gate.** `make mutation-score` summarizes the last mutation
   run and fails below `MUTATION_SCORE_FLOOR` (currently 100%), and the
