@@ -5,6 +5,12 @@ and jump to that section.
 
 | I want to … | Command | Section |
 | --- | --- | --- |
+| **Initial setup & common workflows** |
+| Scan my existing photo collection for the first time | `filecluster` + `catalog build` | [Initial scan](#initial-scan-organizing-an-existing-collection) |
+| Update my catalog after adding/removing photos | `filecluster reconcile -f` | [Re-scan & update catalog](#re-scan--update-catalog-after-changes) |
+| Scan inbox for new photos and detect duplicates | `filecluster -w -d` | [Scan inbox with duplicate detection](#scan-inbox-with-duplicate-detection) |
+| Fix messy filenames (Kopiuj, - Copy) while importing | `filecluster -r` | [Repair filenames](#repair-filenames-while-importing) |
+| **All tasks** |
 | Sort a folder of loose photos into event folders | `filecluster` | [Sort a flat folder](#sort-a-flat-folder-into-event-folders) |
 | Import a card or download folder into a library I already have | `filecluster -w` | [Import into an existing library](#import-into-an-existing-library) |
 | See what would happen to 50,000 files without waiting | `-n --limit` | [Preview a large import](#preview-a-large-import) |
@@ -69,6 +75,238 @@ paste:
 | `-d` | `--drop-duplicates` | `--duplicates-dir` | `--dir` (tree to scan) | — |
 | `-l` | `--limit` | `--library` | — | `--library` |
 | `-q` | `--quiet` | `--quiet` | `--quarantine-dir` | — |
+
+---
+
+## Primary Use Cases
+
+These are the workflows you will use most often. Start here.
+
+### Initial Scan: Organizing an Existing Collection
+
+You have a large collection of photos already in folders (by year, by topic, or
+scattered across your device). You want to organize them into event folders
+based on timestamps for the first time, then build the SQLite catalog so future
+operations stay fast.
+
+**Step 1: Preview without touching anything**
+
+```bash
+filecluster -i ~/Photos/to_sort -o ~/Photos/organized -n
+```
+
+This shows you the plan: how many event folders would be created, what the
+largest clusters look like, and how many files lack EXIF dates. Nothing is
+written. Add `--limit 500` to preview just the first 500 files if you have tens
+of thousands.
+
+**Step 2: Run it**
+
+```bash
+filecluster -i ~/Photos/to_sort -o ~/Photos/organized
+```
+
+It prints the same plan and asks for confirmation. Answer `y` to proceed.
+
+**Step 3: Build the catalog**
+
+```bash
+filecluster catalog build -l ~/Photos/organized
+```
+
+This hashes all files and stores the result in `.filecluster.db` at the root of
+your library. Future deduplication and reconciliation runs will use this cache,
+so they stay fast even on 50,000 files. The first build takes longer; repeat
+runs are much quicker.
+
+**Key flags:**
+
+- `--recursive` (default): descend into subdirectories. Pass `--flat` to scan
+  top-level files only.
+- `--yes`: skip the confirmation prompt for unattended runs.
+- `--report FILE`: save the full per-file operation list as CSV for auditing.
+
+### Re-scan & Update Catalog After Changes
+
+Your catalog is already built. New photos arrived, or you reorganized some
+folders by hand, or you moved/deleted files. You need to update the catalog
+without re-creating the entire structure.
+
+**Scenario: New photos were added to existing event folders**
+
+If you added photos directly into existing event folders (or they were created
+by a third-party tool), rebuild the index:
+
+```bash
+filecluster catalog build -l ~/Photos/organized
+```
+
+This reads the current structure and updates the cached hashes. Files already in
+the catalog are checked; if their size and mtime still match, the cached hash is
+reused (fast). New files are hashed from scratch.
+
+**Scenario: You reorganized or deleted some folders**
+
+If you've been moving files around outside of filecluster, or deleting old
+events, the cached metadata might be stale. Rebuild with verification:
+
+```bash
+filecluster catalog verify -l ~/Photos/organized --prune
+```
+
+This removes rows for files that no longer exist on disk and speeds up future
+operations. Then re-hash:
+
+```bash
+filecluster catalog build -l ~/Photos/organized
+```
+
+**Scenario: You have a year folder with mixed new and old files**
+
+Re-scan a specific folder and merge the results back into the main library:
+
+```bash
+filecluster reconcile -s ~/Photos/organized/2024 -l ~/Photos/organized -f --execute
+```
+
+- `-s`: source (the year folder to re-scan)
+- `-l`: library (your main organized library)
+- `-f`: force reindex of the library catalog
+- `--execute`: apply the changes
+
+This treats new photos in 2024 as new events, and recognizes duplicates by
+content, so nothing is filed twice.
+
+**Key takeaway:** Use `catalog build` to update hashes after adding files.
+Use `reconcile -f` to re-scan and merge when you've reorganized folders.
+
+### Scan Inbox with Duplicate Detection
+
+You have a watch folder (your main library), and a new inbox (memory card,
+download folder, or inbox directory). You want to:
+
+1. Group inbox photos into event folders by timestamp
+2. Detect which photos are already in your library
+3. Detect which inbox photos are duplicates of each other
+4. Keep new events, skip duplicates
+
+**Step 1: Preview**
+
+```bash
+filecluster -i ~/inbox -o ~/organized_new \
+  -w ~/Photos/main_library \
+  --drop-duplicates \
+  --use-existing-clusters \
+  -n
+```
+
+- `-i`: the inbox to scan
+- `-o`: output folder for the results
+- `-w`: watch folder (your main library) — repeatable if you have multiple
+  libraries
+- `--drop-duplicates`: put files already in the library into
+  `organized_new/duplicated/`
+- `--use-existing-clusters`: if a photo belongs to an event already in the
+  library, put it into `organized_new/existing/`
+- `-n`: dry run (change nothing)
+
+The output shows three subtrees:
+
+```
+organized_new/
+├── new/          ← newly detected events
+├── existing/     ← belongs to an event already in library
+└── duplicated/   ← content already in library
+```
+
+**Step 2: Inspect the plan, then apply**
+
+Happy with it? Drop the `-n`:
+
+```bash
+filecluster -i ~/inbox -o ~/organized_new \
+  -w ~/Photos/main_library \
+  --drop-duplicates \
+  --use-existing-clusters
+```
+
+Confirm when prompted. Files move to their designated folders.
+
+**Step 3: File the new events into your library**
+
+The `organized_new/new/` folder now holds freshly clustered events. Move them
+into your main library:
+
+```bash
+filecluster reconcile -s ~/organized_new/new -l ~/Photos/main_library --execute
+```
+
+Or if you want to inspect them first:
+
+```bash
+filecluster reconcile -s ~/organized_new/new -l ~/Photos/main_library
+```
+
+(no `--execute` = dry run)
+
+**Key flags:**
+
+- `-y/--copy-mode`: copy instead of move (useful for memory cards you want to
+  keep intact).
+- `-r/--restore-original-names`: strip suffixes like ` - Copy` or `-Kopiuj(1)`
+  from filenames while moving.
+- `-f/--force-deep-scan`: if your library structure changed, recompute
+  cluster metadata.
+
+### Repair Filenames While Importing
+
+Your inbox contains messy filenames: `IMG_4026 - Copy.JPG`, `IMG_4029-Kopiuj(1).JPG`,
+etc. You want to clean these up while importing so the final names are tidy:
+`IMG_4026.JPG`, `IMG_4029.JPG`.
+
+Use the `--restore-original-names` flag:
+
+```bash
+filecluster -i ~/inbox -o ~/organized_new \
+  -w ~/Photos/main_library \
+  --drop-duplicates \
+  --restore-original-names \
+  -n
+```
+
+Then apply:
+
+```bash
+filecluster -i ~/inbox -o ~/organized_new \
+  -w ~/Photos/main_library \
+  --drop-duplicates \
+  --restore-original-names
+```
+
+The flag strips these common suffixes:
+
+- ` - Copy` (Windows, macOS default)
+- `-Kopiuj` (Polish Windows)
+- `(1)`, `(2)`, etc. (numeric copies)
+- ` Copy`, ` - kopie` (variations)
+
+If the restored name already exists in the destination folder, a ` (1)` suffix is
+added automatically, so nothing is ever lost: `IMG_4026 (1).JPG`.
+
+**Combining with move mode:**
+
+By default, `filecluster` *moves* files. If you want to *copy* the inbox into
+your library while cleaning names:
+
+```bash
+filecluster -i ~/inbox -o ~/organized_new \
+  -w ~/Photos/main_library \
+  --drop-duplicates \
+  --restore-original-names \
+  --copy-mode    # copy instead of move
+```
+
+This leaves your inbox intact and puts the cleaned files into `organized_new/`.
 
 ---
 
